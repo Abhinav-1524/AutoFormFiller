@@ -153,12 +153,13 @@ CRITICAL INSTRUCTIONS:
 - Use only letters, numbers, spaces, and basic punctuation like periods and commas
 - NO special characters like quotes, dashes, brackets, asterisks, etc.
 - NO formatting, NO bullet points, NO numbered lists
-- If the question asks for your name, use: {self.student_profile.get('Name', 'Student')}
-- If the question asks for email, use: {self.student_profile.get('Email', 'student@example.com')}
-- If the question asks for roll number, use: {self.student_profile.get('Roll number (Format U4AIE...)', 'U4XXX00000')}
-- If the question asks for branch, use: {self.student_profile.get('Branch', 'ECE')}
-- If the question asks for year, use: {self.student_profile.get('year', '4th Year')}
-- If the question asks for gender, use: {self.student_profile.get('Gender', 'Male')}
+- For profile fields (name, email, roll number, branch, year, gender), return ONLY the value itself with NO prefixes like "My name is" or "I am". Just return the value directly.
+- If the question asks for your name, return ONLY: {self.student_profile.get('Name', 'Student')} (no "My name is" or any prefix)
+- If the question asks for email, return ONLY: {self.student_profile.get('Email', 'student@example.com')} (no prefix)
+- If the question asks for roll number, return ONLY: {self.student_profile.get('Roll number (Format U4AIE...)', 'U4XXX00000')} (no prefix)
+- If the question asks for branch, return ONLY: {self.student_profile.get('Branch', 'ECE')} (no prefix)
+- If the question asks for year, return ONLY: {self.student_profile.get('year', '4th Year')} (no prefix)
+- If the question asks for gender, return ONLY: {self.student_profile.get('Gender', 'Male')} (no prefix)
 - For text fields, provide a concise personal response in one line
 - For textarea fields, provide a detailed personal response but in ONE LINE ONLY
 - For radio/checkbox/dropdown, provide only the option text that should be selected (exactly as it appears)
@@ -195,6 +196,9 @@ IMPORTANT: Your response must be a single line with no special characters. Write
             answer = re.sub(r'\s+', ' ', answer)
             # Remove common prefixes
             answer = re.sub(r'^(Response:|Answer:|A:|Q:)\s*', '', answer, flags=re.IGNORECASE)
+            # Remove "My name is", "I am", "My email is", etc. for profile fields
+            answer = re.sub(r'^(My name is|I am|My email is|My roll number is|My branch is|My year is|My gender is|I am a)\s+', '', answer, flags=re.IGNORECASE)
+            answer = re.sub(r'^(Name:|Email:|Roll:|Branch:|Year:|Gender:)\s*', '', answer, flags=re.IGNORECASE)
             # Remove special characters but keep basic punctuation
             # Keep: letters, numbers, spaces, periods, commas, @ (for email), hyphens (for roll numbers)
             answer = re.sub(r'[^\w\s@.,\-]', '', answer)
@@ -225,7 +229,7 @@ IMPORTANT: Your response must be a single line with no special characters. Write
         """Generate a fallback response if AI fails - returns single line with no special characters"""
         question_lower = question_text.lower()
         
-        # Check for specific fields in student profile
+        # Check for specific fields in student profile - return ONLY the value, no prefixes
         if "name" in question_lower:
             answer = self.student_profile.get('Name', 'Abhinav Karri')
         elif "email" in question_lower:
@@ -889,15 +893,81 @@ IMPORTANT: Your response must be a single line with no special characters. Write
                             # Detect field type
                             field_type = self.detect_field_type(question)
                             
-                            # Generate response
-                            print(f"\n[QUESTION {idx}] {question_text[:100]}...")
-                            print(f"[TYPE] {field_type}")
-                            print("[INFO] Generating response...")
-                            response = self.generate_response(question_text, field_type)
-                            print(f"[ANSWER] {response}")
+                            # Check if this is a feeling/emotion question that needs user selection
+                            question_lower = question_text.lower()
+                            is_feeling_question = any(word in question_lower for word in ['feeling', 'feel today', 'emotion', 'mood', 'how are you feeling'])
                             
-                            # Ask for confirmation (unless auto_fill is enabled)
-                            if not self.auto_fill:
+                            # Check if it's a radio/checkbox with positive/negative/neutral options
+                            has_emotion_options = False
+                            if field_type in ['radio', 'checkbox']:
+                                try:
+                                    options = question.find_elements(By.CSS_SELECTOR, 'div[role="radio"], label[role="radio"], div[role="checkbox"], label[role="checkbox"]')
+                                    option_texts = [opt.text.strip().lower() for opt in options if opt.text.strip()]
+                                    emotion_keywords = ['positive', 'negative', 'neutral', 'happy', 'sad', 'angry', 'excited', 'tired', 'good', 'bad', 'okay', 'fine']
+                                    has_emotion_options = any(any(keyword in opt_text for keyword in emotion_keywords) for opt_text in option_texts)
+                                except:
+                                    pass
+                            
+                            # Initialize variables
+                            response = None
+                            user_selected_feeling = False
+                            
+                            # If it's a feeling question with emotion options, ask user to select
+                            if is_feeling_question and has_emotion_options:
+                                print(f"\n[QUESTION {idx}] {question_text[:100]}...")
+                                print(f"[TYPE] {field_type}")
+                                print("[INFO] This is a feeling/emotion question. Please select an option:")
+                                
+                                # Show available options
+                                try:
+                                    options = question.find_elements(By.CSS_SELECTOR, 'div[role="radio"], label[role="radio"], div[role="checkbox"], label[role="checkbox"]')
+                                    option_texts = []
+                                    for opt in options:
+                                        opt_text = opt.text.strip()
+                                        if opt_text:
+                                            option_texts.append(opt_text)
+                                    
+                                    if option_texts:
+                                        print("[OPTIONS]")
+                                        for i, opt in enumerate(option_texts, 1):
+                                            print(f"  {i}. {opt}")
+                                        
+                                        # Ask user to select
+                                        while True:
+                                            try:
+                                                choice = input(f"Select option (1-{len(option_texts)}): ").strip()
+                                                choice_num = int(choice)
+                                                if 1 <= choice_num <= len(option_texts):
+                                                    response = option_texts[choice_num - 1]
+                                                    print(f"[SELECTED] {response}")
+                                                    user_selected_feeling = True
+                                                    break
+                                                else:
+                                                    print(f"[ERROR] Please enter a number between 1 and {len(option_texts)}")
+                                            except ValueError:
+                                                print("[ERROR] Please enter a valid number")
+                                            except KeyboardInterrupt:
+                                                print("\n[SKIPPED] Question skipped by user")
+                                                response = None
+                                                break
+                                        
+                                        # If user skipped, continue to next question
+                                        if response is None:
+                                            continue
+                                except Exception as e:
+                                    print(f"[WARNING] Could not get options, using AI generation: {e}")
+                                    response = self.generate_response(question_text, field_type)
+                                    print(f"[ANSWER] {response}")
+                            else:
+                                # Generate response normally
+                                print(f"\n[QUESTION {idx}] {question_text[:100]}...")
+                                print(f"[TYPE] {field_type}")
+                                print("[INFO] Generating response...")
+                                response = self.generate_response(question_text, field_type)
+                                print(f"[ANSWER] {response}")
+                            
+                            # Ask for confirmation (unless auto_fill is enabled or user already selected feeling)
+                            if not self.auto_fill and not user_selected_feeling:
                                 user_input = input("Fill this answer? (yes/no/skip, default=yes): ").strip().lower()
                                 if user_input in ['no', 'n']:
                                     print("[SKIPPED] Question skipped by user")
